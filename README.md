@@ -1,133 +1,211 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Payment Network
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+A NestJS payment network. Businesses create payment intents, the network routes
+them to a bank, the customer authorizes the payment, and the network records the
+result. Each service is independently runnable, communicates over HTTP, and owns
+its own state - no service reads another service's database.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+> **Status:** a functional prototype. State is in memory, several services are
+> still health-only, and the identity key registry is not implemented yet. See
+> [docs/completion-roadmap.md](docs/completion-roadmap.md) for the gap analysis.
 
-## Description
+## Architecture
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ npm install
+```text
+Business (merchant)
+   |
+   | signed HTTPS request
+   v
+api-gateway :3001 ---- GET /signing-keys/:clientId/:keyId ----> identity-service :3002
+   |
+   | x-participant-id / x-participant-key-id
+   v
+payment-service :3003
+   |
+   v
+bank-integration-service :3004
+   |
+   v
+sandbox-bank :3005  (customer authorization page)
+   |
+   | authorization callback
+   v
+bank-integration-service :3004 -> payment-service :3003
 ```
 
-## Compile and run the project
+| Service | Port | Responsibility |
+| --- | --- | --- |
+| `api-gateway` | 3001 | Public API. Verifies Ed25519 request signatures, rejects replays, forwards the authenticated participant. |
+| `identity-service` | 3002 | Participant and signing-key registry. Health only today; key lookup is planned. |
+| `payment-service` | 3003 | Payment intent lifecycle, idempotency, authorization sessions, bank result mapping. |
+| `bank-integration-service` | 3004 | Routes by `bankCategory`, adapts bank responses, receives authorization callbacks. |
+| `sandbox-bank` | 3005 | In-memory sandbox bank and the customer authorization page. |
+| `notification-service` | 3006 | Signed business webhooks. Health only today. |
+| `reconciliation-service` | 3007 | Resolution of `UNKNOWN` payments. Health only today. |
+| `audit-service` | 3008 | Audit trail. Health only today. |
 
-```bash
-# development
-$ npm run start
+All payment state currently lives in `Map` objects inside each process. A restart
+loses it. PostgreSQL, queues, and outbox workers are planned, not present.
 
-# watch mode
-$ npm run start:dev
+## Trust boundary
 
-# production mode
-$ npm run start:prod
+Every `api-gateway` route except `GET /health` requires a request signature.
+Keys are **asymmetric** (Ed25519): the business signs with a private key it
+never shares; the network stores only the matching public key.
+
+Required headers:
+
+| Header | Meaning |
+| --- | --- |
+| `x-client-id` | Registered participant identifier. |
+| `x-key-id` | Identifier of the participant's signing key. |
+| `x-timestamp` | ISO-8601 send time. Rejected outside the allowed clock skew. |
+| `x-nonce` | Unique per request, max 128 characters. Replays are rejected. |
+| `x-signature` | Ed25519 signature, base64url encoded. |
+
+The signed canonical string is:
+
+```text
+{METHOD}\n{originalUrl}\n{TIMESTAMP}\n{NONCE}\n{SHA256_HEX(rawBody)}
 ```
 
-## Run tests
+The gateway resolves the public key from the identity service, verifies the
+signature, then consumes the nonce. On success it forwards the verified identity
+to `payment-service` as `x-participant-id` and `x-participant-key-id`; inbound
+values for those headers are never forwarded. Internal services trust those
+headers, so they must not be publicly reachable.
+
+Full details, including signing from Node and the identity contract, are in
+[services/README.md](services/README.md#request-signing).
+
+## Payment flow (sandbox)
+
+1. Create an intent through the gateway with `bankCategory: "SANDBOX"`.
+2. Create an authorization session for it; the response includes an
+   `authorizationUrl`.
+3. Open that URL (`/authorize/{sessionId}` on `sandbox-bank`) and approve or
+   decline. With `SANDBOX_REQUIRE_OTP=true`, the customer also enters a one-time
+   code printed to the sandbox bank's console.
+4. The sandbox bank posts the authorization reference to the network callback.
+   `payment-service` stores it against the intent.
+5. Confirm the intent with the reference the bank delivered. `payment-service`
+   maps the bank result to `APPROVED`, `DECLINED`, or `UNKNOWN`.
+
+Confirm rejects an authorization reference that does not match the one the bank
+delivered.
+
+## Prerequisites
+
+- Node.js 20 or newer.
+- npm.
+
+## Install
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm install
 ```
 
-## Deployment
+## Run the services
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Each service is a separate Nest application. Start them in dependency order:
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+# 1. Sandbox bank
+NETWORK_CALLBACK_URL=http://localhost:3004/authorization-callbacks \
+  npm run start:sandbox-bank
+
+# 2. Bank integration
+SANDBOX_BANK_URL=http://localhost:3005 \
+  npm run start:bank-integration-service
+
+# 3. Payment service
+BANK_INTEGRATION_SERVICE_URL=http://localhost:3004 \
+  npm run start:payment-service
+
+# 4. API gateway
+PAYMENT_SERVICE_URL=http://localhost:3003 \
+  IDENTITY_SERVICE_URL=http://localhost:3002 \
+  npm run start:api-gateway
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+`identity-service`, `notification-service`, `reconciliation-service`, and
+`audit-service` can be started with their `npm run start:<service>` scripts; they
+currently expose only `GET /health`.
 
-## Observability
+> The gateway fails closed: a signed request returns `503` until
+> `identity-service` serves `GET /signing-keys/:clientId/:keyId`. The e2e suite
+> injects a stub resolver, so the full sandbox flow still runs there.
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+## Build
 
 ```bash
-$ npx @nestjs/observe link
+npm run build:services      # build every service
+npm run build:api-gateway   # build one service
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand:
+## Test
 
 ```bash
-$ npm install @nestjs/observe
+npm test          # unit tests
+npm run test:e2e  # end-to-end sandbox flow
+npm run test:cov  # coverage
+npm run lint      # oxlint, type-aware
 ```
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
+The e2e suite boots the gateway, payment service, bank integration service, and
+sandbox bank in-process, then drives an approved, a declined, and a
+bank-callback payment end to end.
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+## API
 
-## Resources
+Gateway routes:
 
-Check out a few resources that may come in handy when working with NestJS:
+| Method | Path | Auth | Result |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Public | `200` service status |
+| `POST` | `/v1/payment-intents` | Signed | `201` payment intent |
+| `POST` | `/v1/payment-intents/:paymentId/confirm` | Signed | `200` updated intent |
+| `POST` | `/v1/payment-intents/:paymentId/authorization-session` | Signed | `201` authorization session |
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+Internal `payment-service` routes omit the `/v1` prefix and are not meant to be
+exposed publicly.
 
-## Support
+## Configuration
 
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
+| Variable | Service | Default | Purpose |
+| --- | --- | --- | --- |
+| `PORT` | all | per service | Listen port. |
+| `PAYMENT_SERVICE_URL` | api-gateway | `http://localhost:3003` | Downstream payment service. |
+| `IDENTITY_SERVICE_URL` | api-gateway | `http://localhost:3002` | Signing-key lookup. |
+| `IDENTITY_SERVICE_TIMEOUT_MS` | api-gateway | `2000` | Key lookup timeout. |
+| `SIGNING_KEY_CACHE_TTL_MS` | api-gateway | `60000` | Positive key cache lifetime. |
+| `SIGNING_KEY_NEGATIVE_CACHE_TTL_MS` | api-gateway | `2000` | Unknown-key cache lifetime. |
+| `SIGNING_KEY_CACHE_MAX_ENTRIES` | api-gateway | `10000` | Key cache size bound. |
+| `SIGNATURE_MAX_SKEW_MS` | api-gateway | `300000` | Allowed clock skew. |
+| `BANK_INTEGRATION_SERVICE_URL` | payment-service | `http://localhost:3004` | Bank integration service. |
+| `SANDBOX_BANK_URL` | bank-integration-service | `http://localhost:3005` | Sandbox bank. |
+| `BANK_ADAPTER_TIMEOUT_MS` | bank-integration-service | `2000` | Bank adapter timeout. |
+| `PUBLIC_URL` | sandbox-bank | `http://localhost:3005` | Base URL for authorization links. |
+| `NETWORK_CALLBACK_URL` | sandbox-bank | none | Where the bank posts authorization results. |
+| `NETWORK_CALLBACK_TIMEOUT_MS` | sandbox-bank | `2000` | Callback timeout. |
+| `SANDBOX_REQUIRE_OTP` | sandbox-bank | unset | Require an OTP on the authorization page. |
+| `SANDBOX_OTP` | sandbox-bank | random | Fixed OTP for deterministic tests. |
+| `SANDBOX_OTP_TTL_MS` | sandbox-bank | `300000` | OTP lifetime. |
+| `SANDBOX_OTP_MAX_ATTEMPTS` | sandbox-bank | `3` | Wrong guesses before lockout. |
 
-## Stay in touch
+## Documentation
 
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
+- [services/README.md](services/README.md) - service contracts, signing details, sandbox flow.
+- [docs/completion-roadmap.md](docs/completion-roadmap.md) - gap analysis and build order.
+- [docs/microservices-architecture-plan.md](docs/microservices-architecture-plan.md) - target architecture.
+- [docs/agents/](docs/agents/) - issue tracker, triage labels, and domain doc conventions.
+- [AGENTS.md](AGENTS.md) - production telemetry (NestJS Observe) and agent workflows.
 
-## License
+## Known limitations
 
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
-# Payment-network
+- State is in memory; restarting a service loses its data.
+- `identity-service` does not serve signing keys yet, so a live gateway fails closed.
+- Nonce replay protection is per process; multiple gateway replicas need Redis.
+- No persistence, outbox, queues, retries, webhooks, reconciliation, or audit yet.
+- Only the sandbox bank is implemented; there is no real bank integration.
+- The gateway does not yet validate request bodies or rate-limit callers.
