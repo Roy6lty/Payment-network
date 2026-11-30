@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "../../dist/services/sandbox-bank"
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist", "**/*spec.ts"]
+}

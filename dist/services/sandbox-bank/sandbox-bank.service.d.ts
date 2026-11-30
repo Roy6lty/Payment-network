@@ -1,0 +1,33 @@
+import type { AuthorizationSession, AuthorizePaymentRequest, CreateAuthorizationSessionRequest, RawAuthorizationResult } from './sandbox-bank.types.js';
+export declare class SandboxBankService {
+    private readonly logger;
+    private readonly sessions;
+    private readonly sessionsById;
+    private readonly sessionsByAuthorizationReference;
+    private readonly paymentResults;
+    private readonly otpChallenges;
+    createAuthorizationSession(input: CreateAuthorizationSessionRequest): AuthorizationSession;
+    getAuthorizationSession(sessionId: string): AuthorizationSession;
+    requiresOtp(): boolean;
+    ensureOtpChallenge(sessionId: string): AuthorizationSession;
+    resendOtp(sessionId: string): AuthorizationSession;
+    approveAuthorizationSession(sessionId: string, otp?: string): Promise<AuthorizationSession>;
+    declineAuthorizationSession(sessionId: string, otp?: string): Promise<AuthorizationSession>;
+    authorizePayment(input: AuthorizePaymentRequest): RawAuthorizationResult;
+    private decline;
+    private notifyNetwork;
+    private setAuthorizationReference;
+    private issueOtpIfRequired;
+    private issueOtp;
+    private verifyOtp;
+    private randomOtp;
+    private hashOtp;
+    private safeEqual;
+    private numberFromEnv;
+    private assertNotExpired;
+    private parseFutureTimestamp;
+    private assertPaymentId;
+    private assertAmount;
+    private assertCurrency;
+    private assertMerchantOrderId;
+}
