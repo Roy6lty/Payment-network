@@ -8,6 +8,8 @@ import {
 import { Reflector } from '@nestjs/core';
 import { createHash, verify } from 'node:crypto';
 import type { Request } from 'express';
+import { CircuitBreakerRegistry } from './circuit-breaker.js';
+import { DOWNSTREAM_SERVICE_KEY } from './downstream-service.decorator.js';
 import { NonceStore } from './nonce.store.js';
 import { IS_PUBLIC_KEY } from './public.decorator.js';
 import { SigningKeyResolver } from './signing-key.types.js';
@@ -21,6 +23,7 @@ export class SignatureGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly signingKeyResolver: SigningKeyResolver,
     private readonly nonceStore: NonceStore,
+    private readonly circuitBreaker: CircuitBreakerRegistry,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -101,6 +104,15 @@ export class SignatureGuard implements CanActivate {
 
     if (!signatureValid) {
       throw new UnauthorizedException('Invalid request signature');
+    }
+
+    const downstreamService = this.reflector.getAllAndOverride<string>(
+      DOWNSTREAM_SERVICE_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
+    if (downstreamService) {
+      this.circuitBreaker.assertAvailable(downstreamService);
     }
 
     const fresh = await this.nonceStore.consume(

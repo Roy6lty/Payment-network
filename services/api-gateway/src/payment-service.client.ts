@@ -1,9 +1,13 @@
 import {
   BadGatewayException,
   HttpException,
-  HttpStatus,
   Injectable,
 } from '@nestjs/common';
+import { CircuitBreakerRegistry } from './circuit-breaker.js';
+import {
+  DownstreamTimeoutException,
+  DownstreamUnavailableException,
+} from './downstream-exceptions.js';
 import type { RequestContext } from './request-context.types.js';
 
 interface CreatePaymentIntentRequest {
@@ -51,6 +55,10 @@ export interface PaymentIntent {
 
 @Injectable()
 export class PaymentServiceClient {
+  private readonly downstreamService = 'payment-service';
+
+  constructor(private readonly circuitBreaker: CircuitBreakerRegistry) {}
+
   async createPaymentIntent(
     input: CreatePaymentIntentRequest,
     context: RequestContext,
@@ -86,7 +94,6 @@ export class PaymentServiceClient {
     input: object,
     context: RequestContext,
   ): Promise<T> {
-    let response: globalThis.Response;
     const headers: Record<string, string> = {
       accept: 'application/json',
       'content-type': 'application/json',
@@ -99,37 +106,74 @@ export class PaymentServiceClient {
       headers['x-participant-key-id'] = context.participant.keyId;
     }
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs());
+    let result: {
+      response: globalThis.Response;
+      body: T | { message?: string | string[] } | undefined;
+    };
+
     try {
-      response = await fetch(
-        `${process.env.PAYMENT_SERVICE_URL ?? 'http://localhost:3003'}/${path}`,
-        {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(input),
+      result = await this.circuitBreaker.execute(
+        this.downstreamService,
+        async () => {
+          try {
+            const response = await fetch(
+              `${process.env.PAYMENT_SERVICE_URL ?? 'http://localhost:3003'}/${path}`,
+              {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(input),
+                signal: controller.signal,
+              },
+            );
+            const body = (await response.json().catch(() => undefined)) as
+              | T
+              | { message?: string | string[] }
+              | undefined;
+
+            if (
+              !response.ok &&
+              response.status >= 500
+            ) {
+              throw new BadGatewayException(
+                body ?? 'Payment service request failed',
+              );
+            }
+
+            return { response, body };
+          } catch (error) {
+            if (controller.signal.aborted) {
+              throw new DownstreamTimeoutException();
+            }
+
+            if (error instanceof HttpException) {
+              throw error;
+            }
+
+            throw new DownstreamUnavailableException();
+          }
         },
+        (error) =>
+          !(error instanceof HttpException) || error.getStatus() >= 500,
       );
-    } catch {
-      throw new BadGatewayException('Payment service is unavailable');
+    } finally {
+      clearTimeout(timeout);
     }
 
-    const body = (await response.json().catch(() => undefined)) as
-      | T
-      | { message?: string | string[] }
-      | undefined;
-
-    if (!response.ok) {
-      const status =
-        response.status >= HttpStatus.BAD_REQUEST &&
-        response.status < HttpStatus.INTERNAL_SERVER_ERROR
-          ? response.status
-          : HttpStatus.BAD_GATEWAY;
-
+    if (!result.response.ok) {
       throw new HttpException(
-        body ?? 'Payment service request failed',
-        status,
+        result.body ?? 'Payment service request failed',
+        result.response.status,
       );
     }
 
-    return body as T;
+    return result.body as T;
+  }
+
+  private timeoutMs(): number {
+    const parsed = Number(process.env.PAYMENT_SERVICE_TIMEOUT_MS ?? 2000);
+
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 2000;
   }
 }

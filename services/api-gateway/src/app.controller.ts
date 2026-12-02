@@ -10,6 +10,7 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { DownstreamService } from './downstream-service.decorator.js';
 import {
   PaymentServiceClient,
   type AuthorizationSession,
@@ -39,6 +40,7 @@ export class AppController {
 
   @Post('v1/payment-intents')
   @HttpCode(HttpStatus.CREATED)
+  @DownstreamService('payment-service')
   createPaymentIntent(
     @Req() request: Request,
     @Body() body: CreatePaymentIntentRequest,
@@ -54,6 +56,7 @@ export class AppController {
 
   @Post('v1/payment-intents/:paymentId/confirm')
   @HttpCode(HttpStatus.OK)
+  @DownstreamService('payment-service')
   confirmPaymentIntent(
     @Req() request: Request,
     @Param('paymentId') paymentId: string,
@@ -70,6 +73,7 @@ export class AppController {
 
   @Post('v1/payment-intents/:paymentId/authorization-session')
   @HttpCode(HttpStatus.CREATED)
+  @DownstreamService('payment-service')
   createAuthorizationSession(
     @Req() request: Request,
     @Param('paymentId') paymentId: string,
