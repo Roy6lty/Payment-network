@@ -1,1 +1,0 @@
-{"version":3,"file":"app.module.js","sourceRoot":"","sources":["../../../services/identity-service/src/app.module.ts"],"names":[],"mappings":";;;;;;AAAA,OAAO,EAAE,MAAM,EAAE,MAAM,gBAAgB,CAAC;AACxC,OAAO,EAAE,aAAa,EAAE,MAAM,qBAAqB,CAAC;AAK7C,IAAM,SAAS,GAAf,MAAM,SAAS;CAAG,CAAA;AAAZ,SAAS;IAHrB,MAAM,CAAC;QACN,WAAW,EAAE,CAAC,aAAa,CAAC;KAC7B,CAAC;GACW,SAAS,CAAG"}
