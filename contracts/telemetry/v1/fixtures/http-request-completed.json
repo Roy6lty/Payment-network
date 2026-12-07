@@ -1,0 +1,23 @@
+{
+  "timestamp": "2026-12-05T20:11:33.482Z",
+  "severity_text": "INFO",
+  "severity_number": 9,
+  "body": "POST /v1/payment-intents 201",
+  "event_name": "http.request.completed",
+  "schema_version": "1.0.0",
+  "service_name": "api-gateway",
+  "service_version": "abc123",
+  "deployment_environment": "production",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "00f067aa0ba902b7",
+  "request_id": "33333333-3333-4333-8333-333333333333",
+  "correlation_id": "44444444-4444-4444-8444-444444444444",
+  "attributes": {
+    "http.request.method": "POST",
+    "url.path": "/v1/payment-intents",
+    "http.response.status_code": 201,
+    "http.response.duration_ms": 84.2,
+    "outcome": "success",
+    "participant_id": "biz_123"
+  }
+}

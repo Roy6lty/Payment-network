@@ -1,5 +1,15 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 
+export interface RedisClientLike {
+  connect(): Promise<unknown>;
+  set(
+    key: string,
+    value: string,
+    options: { NX: true; PX: number },
+  ): Promise<string | null>;
+  quit(): Promise<unknown>;
+}
+
 export abstract class NonceStore {
   abstract consume(
     clientId: string,
@@ -47,5 +57,34 @@ export class InMemoryNonceStore extends NonceStore implements OnModuleDestroy {
         this.entries.delete(key);
       }
     }
+  }
+}
+
+@Injectable()
+export class RedisNonceStore extends NonceStore implements OnModuleDestroy {
+  constructor(private readonly client: RedisClientLike) {
+    super();
+  }
+
+  async consume(
+    clientId: string,
+    nonce: string,
+    ttlMs: number,
+  ): Promise<boolean> {
+    const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : 1;
+    const result = await this.client.set(
+      `nonce:${JSON.stringify([clientId, nonce])}`,
+      '1',
+      {
+        NX: true,
+        PX: ttl,
+      },
+    );
+
+    return result === 'OK';
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.client.quit();
   }
 }

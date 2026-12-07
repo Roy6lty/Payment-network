@@ -2,8 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule as ApiGatewayAppModule } from '../services/api-gateway/src/app.module.js';
-import { SigningKeyResolver } from '../services/api-gateway/src/signing-key.types.js';
+import { configureHttp } from '../services/api-gateway/src/configure-app.js';
 import { AppModule as BankIntegrationServiceAppModule } from '../services/bank-integration-service/src/app.module.js';
+import { AppModule as IdentityServiceAppModule } from '../services/identity-service/src/app.module.js';
 import { AppModule as PaymentServiceAppModule } from '../services/payment-service/src/app.module.js';
 import { AppModule as SandboxBankAppModule } from '../services/sandbox-bank/src/app.module.js';
 import { createTestKeyPair, signatureHeaders } from './signing-helpers.js';
@@ -11,8 +12,10 @@ import { createTestKeyPair, signatureHeaders } from './signing-helpers.js';
 async function createApp(
   module: TestingModule,
   options: { rawBody?: boolean } = {},
+  configure?: (app: INestApplication) => void,
 ): Promise<INestApplication> {
   const app = module.createNestApplication(options);
+  configure?.(app);
   await app.init();
   return app;
 }
@@ -30,6 +33,7 @@ async function listen(app: INestApplication): Promise<string> {
 
 describe('sandbox payment flow', () => {
   let apiGatewayApp: INestApplication;
+  let identityServiceApp: INestApplication;
   let paymentServiceApp: INestApplication;
   let bankIntegrationServiceApp: INestApplication;
   let sandboxBankApp: INestApplication;
@@ -48,11 +52,28 @@ describe('sandbox payment flow', () => {
     sandboxBankUrl: process.env.SANDBOX_BANK_URL,
     bankIntegrationServiceUrl: process.env.BANK_INTEGRATION_SERVICE_URL,
     paymentServiceUrl: process.env.PAYMENT_SERVICE_URL,
+    identityServiceUrl: process.env.IDENTITY_SERVICE_URL,
+    identitySigningKeys: process.env.IDENTITY_SIGNING_KEYS,
     publicUrl: process.env.PUBLIC_URL,
     networkCallbackUrl: process.env.NETWORK_CALLBACK_URL,
   };
 
   beforeAll(async () => {
+    process.env.IDENTITY_SIGNING_KEYS = JSON.stringify([
+      {
+        clientId,
+        keyId,
+        algorithm: 'Ed25519',
+        publicKey: keyPair.publicKeyDerBase64,
+        status: 'ACTIVE',
+      },
+    ]);
+    const identityServiceModule = await Test.createTestingModule({
+      imports: [IdentityServiceAppModule],
+    }).compile();
+    identityServiceApp = await createApp(identityServiceModule);
+    process.env.IDENTITY_SERVICE_URL = await listen(identityServiceApp);
+
     const sandboxBankModule = await Test.createTestingModule({
       imports: [SandboxBankAppModule],
     }).compile();
@@ -78,22 +99,17 @@ describe('sandbox payment flow', () => {
 
     const apiGatewayModule = await Test.createTestingModule({
       imports: [ApiGatewayAppModule],
-    })
-      .overrideProvider(SigningKeyResolver)
-      .useValue({
-        resolve: async (resolvedClientId: string, resolvedKeyId: string) => ({
-          clientId: resolvedClientId,
-          keyId: resolvedKeyId,
-          keyObject: keyPair.publicKey,
-          status: 'ACTIVE' as const,
-        }),
-      })
-      .compile();
-    apiGatewayApp = await createApp(apiGatewayModule, { rawBody: true });
+    }).compile();
+    apiGatewayApp = await createApp(
+      apiGatewayModule,
+      { rawBody: true },
+      configureHttp,
+    );
   });
 
   afterAll(async () => {
     await apiGatewayApp.close();
+    await identityServiceApp.close();
     await paymentServiceApp.close();
     await bankIntegrationServiceApp.close();
     await sandboxBankApp.close();
@@ -113,6 +129,18 @@ describe('sandbox payment flow', () => {
       delete process.env.PAYMENT_SERVICE_URL;
     } else {
       process.env.PAYMENT_SERVICE_URL = originalEnvironment.paymentServiceUrl;
+    }
+    if (originalEnvironment.identityServiceUrl === undefined) {
+      delete process.env.IDENTITY_SERVICE_URL;
+    } else {
+      process.env.IDENTITY_SERVICE_URL =
+        originalEnvironment.identityServiceUrl;
+    }
+    if (originalEnvironment.identitySigningKeys === undefined) {
+      delete process.env.IDENTITY_SIGNING_KEYS;
+    } else {
+      process.env.IDENTITY_SIGNING_KEYS =
+        originalEnvironment.identitySigningKeys;
     }
     if (originalEnvironment.publicUrl === undefined) {
       delete process.env.PUBLIC_URL;

@@ -6,6 +6,7 @@ import {
   signatureHeaders,
 } from '../../../test/signing-helpers.js';
 import { AppModule } from './app.module.js';
+import { configureHttp } from './configure-app.js';
 import { SigningKeyResolver } from './signing-key.types.js';
 
 describe('API Gateway request context', () => {
@@ -28,6 +29,32 @@ describe('API Gateway request context', () => {
       body,
     });
 
+  const validCreateBody = {
+    amount: 1000,
+    currency: 'NGN',
+    merchantOrderId: 'order-validation',
+    expiresAt: '2099-01-01T00:00:00.000Z',
+    idempotencyKey: 'validation-1',
+  };
+
+  const expectRejected = async (body: unknown, status = 400) => {
+    const fetchMock = vi.fn();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    try {
+      await request(app.getHttpServer())
+        .post('/v1/payment-intents')
+        .set(headersFor('POST', '/v1/payment-intents', body))
+        .send(body as object)
+        .expect(status);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  };
+
   beforeAll(async () => {
     process.env.PAYMENT_SERVICE_URL = 'http://payment-service.test';
 
@@ -46,6 +73,7 @@ describe('API Gateway request context', () => {
       .compile();
 
     app = moduleFixture.createNestApplication({ rawBody: true });
+    configureHttp(app);
     await app.init();
   });
 
@@ -198,6 +226,50 @@ describe('API Gateway request context', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('rejects unknown fields', async () => {
+    await expectRejected({ ...validCreateBody, unexpected: 'nope' });
+  });
+
+  it('rejects a non-positive amount', async () => {
+    await expectRejected({ ...validCreateBody, amount: 0 });
+  });
+
+  it('rejects a non-integer amount', async () => {
+    await expectRejected({ ...validCreateBody, amount: 10.5 });
+  });
+
+  it('rejects an invalid currency', async () => {
+    await expectRejected({ ...validCreateBody, currency: 'NG' });
+  });
+
+  it('rejects a past expiry', async () => {
+    await expectRejected({
+      ...validCreateBody,
+      expiresAt: '2000-01-01T00:00:00.000Z',
+    });
+  });
+
+  it('rejects an over-length merchant order id', async () => {
+    await expectRejected({
+      ...validCreateBody,
+      merchantOrderId: 'x'.repeat(65),
+    });
+  });
+
+  it('rejects an over-length idempotency key', async () => {
+    await expectRejected({
+      ...validCreateBody,
+      idempotencyKey: 'x'.repeat(129),
+    });
+  });
+
+  it('rejects a body above the size limit', async () => {
+    await expectRejected(
+      { ...validCreateBody, merchantOrderId: 'x'.repeat(20_000) },
+      413,
+    );
   });
 
   it('confirms a payment intent through the payment service', async () => {

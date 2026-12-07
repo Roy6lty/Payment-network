@@ -1,6 +1,5 @@
 import {
   Injectable,
-  UnauthorizedException,
   type CanActivate,
   type ExecutionContext,
   type RawBodyRequest,
@@ -10,19 +9,24 @@ import { createHash, verify } from 'node:crypto';
 import type { Request } from 'express';
 import { CircuitBreakerRegistry } from './circuit-breaker.js';
 import { DOWNSTREAM_SERVICE_KEY } from './downstream-service.decorator.js';
-import { NonceStore } from './nonce.store.js';
 import { IS_PUBLIC_KEY } from './public.decorator.js';
+import { SignatureVerificationException } from './signature-verification.exception.js';
+import {
+  MAX_NONCE_LENGTH,
+  signatureMaxSkewMs,
+} from './signature.util.js';
 import { SigningKeyResolver } from './signing-key.types.js';
 
-const DEFAULT_MAX_SKEW_MS = 300_000;
-const MAX_NONCE_LENGTH = 128;
+interface VerifiedRequest {
+  clientId: string;
+  keyId: string;
+}
 
 @Injectable()
 export class SignatureGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly signingKeyResolver: SigningKeyResolver,
-    private readonly nonceStore: NonceStore,
     private readonly circuitBreaker: CircuitBreakerRegistry,
   ) {}
 
@@ -39,6 +43,32 @@ export class SignatureGuard implements CanActivate {
     const request = context
       .switchToHttp()
       .getRequest<RawBodyRequest<Request>>();
+    const verified = await this.verifySignature(request);
+    const downstreamService = this.reflector.getAllAndOverride<string>(
+      DOWNSTREAM_SERVICE_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
+    if (downstreamService) {
+      this.circuitBreaker.assertAvailable(downstreamService);
+    }
+
+    const participant = {
+      clientId: verified.clientId,
+      keyId: verified.keyId,
+    };
+    request.participant = participant;
+
+    if (request.requestContext) {
+      request.requestContext.participant = participant;
+    }
+
+    return true;
+  }
+
+  private async verifySignature(
+    request: RawBodyRequest<Request>,
+  ): Promise<VerifiedRequest> {
     const clientId = this.header(request, 'x-client-id');
     const keyId = this.header(request, 'x-key-id');
     const timestamp = this.header(request, 'x-timestamp');
@@ -46,35 +76,41 @@ export class SignatureGuard implements CanActivate {
     const signature = this.header(request, 'x-signature');
 
     if (!clientId || !keyId || !timestamp || !nonce || !signature) {
-      throw new UnauthorizedException('Missing request signature headers');
+      throw new SignatureVerificationException(
+        'Missing request signature headers',
+      );
     }
 
-    const maxSkewMs = this.maxSkewMs();
+    const maxSkewMs = signatureMaxSkewMs();
     const timestampMs = Date.parse(timestamp);
 
     if (
       Number.isNaN(timestampMs) ||
       Math.abs(Date.now() - timestampMs) > maxSkewMs
     ) {
-      throw new UnauthorizedException('Stale or invalid request timestamp');
+      throw new SignatureVerificationException(
+        'Stale or invalid request timestamp',
+      );
     }
 
     if (nonce.length > MAX_NONCE_LENGTH) {
-      throw new UnauthorizedException('Invalid request nonce');
+      throw new SignatureVerificationException('Invalid request nonce');
     }
 
     const signingKey = await this.signingKeyResolver.resolve(clientId, keyId);
     const now = Date.now();
 
     if (!signingKey || signingKey.status === 'REVOKED') {
-      throw new UnauthorizedException('Unknown or revoked signing key');
+      throw new SignatureVerificationException(
+        'Unknown or revoked signing key',
+      );
     }
 
     if (
       (signingKey.validFrom !== undefined && now < signingKey.validFrom) ||
       (signingKey.validTo !== undefined && now > signingKey.validTo)
     ) {
-      throw new UnauthorizedException(
+      throw new SignatureVerificationException(
         'Signing key is not valid at this time',
       );
     }
@@ -103,49 +139,15 @@ export class SignatureGuard implements CanActivate {
     }
 
     if (!signatureValid) {
-      throw new UnauthorizedException('Invalid request signature');
+      throw new SignatureVerificationException('Invalid request signature');
     }
 
-    const downstreamService = this.reflector.getAllAndOverride<string>(
-      DOWNSTREAM_SERVICE_KEY,
-      [context.getHandler(), context.getClass()],
-    );
-
-    if (downstreamService) {
-      this.circuitBreaker.assertAvailable(downstreamService);
-    }
-
-    const fresh = await this.nonceStore.consume(
-      clientId,
-      nonce,
-      Math.max(maxSkewMs * 2, 60_000),
-    );
-
-    if (!fresh) {
-      throw new UnauthorizedException('Replayed request nonce');
-    }
-
-    const participant = { clientId, keyId };
-    request.participant = participant;
-
-    if (request.requestContext) {
-      request.requestContext.participant = participant;
-    }
-
-    return true;
+    return { clientId, keyId };
   }
 
   private header(request: Request, name: string): string | undefined {
     const value = request.header(name);
 
     return value && value.trim().length > 0 ? value.trim() : undefined;
-  }
-
-  private maxSkewMs(): number {
-    const parsed = Number(
-      process.env.SIGNATURE_MAX_SKEW_MS ?? DEFAULT_MAX_SKEW_MS,
-    );
-
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_SKEW_MS;
   }
 }

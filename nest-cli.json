@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json.schemastore.org/nest-cli",
+  "collection": "@nestjs/schematics",
+  "sourceRoot": "src",
+  "compilerOptions": {
+    "deleteOutDir": true,
+    "builder": "rspack"
+  },
+  "projects": {
+    "api-gateway": {
+      "type": "application",
+      "root": "services/api-gateway",
+      "entryFile": "main",
+      "sourceRoot": "services/api-gateway/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/api-gateway/tsconfig.app.json"
+      }
+    },
+    "audit-service": {
+      "type": "application",
+      "root": "services/audit-service",
+      "entryFile": "main",
+      "sourceRoot": "services/audit-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/audit-service/tsconfig.app.json"
+      }
+    },
+    "bank-integration-service": {
+      "type": "application",
+      "root": "services/bank-integration-service",
+      "entryFile": "main",
+      "sourceRoot": "services/bank-integration-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/bank-integration-service/tsconfig.app.json"
+      }
+    },
+    "identity-service": {
+      "type": "application",
+      "root": "services/identity-service",
+      "entryFile": "main",
+      "sourceRoot": "services/identity-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/identity-service/tsconfig.app.json"
+      }
+    },
+    "notification-service": {
+      "type": "application",
+      "root": "services/notification-service",
+      "entryFile": "main",
+      "sourceRoot": "services/notification-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/notification-service/tsconfig.app.json"
+      }
+    },
+    "payment-service": {
+      "type": "application",
+      "root": "services/payment-service",
+      "entryFile": "main",
+      "sourceRoot": "services/payment-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/payment-service/tsconfig.app.json"
+      }
+    },
+    "reconciliation-service": {
+      "type": "application",
+      "root": "services/reconciliation-service",
+      "entryFile": "main",
+      "sourceRoot": "services/reconciliation-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/reconciliation-service/tsconfig.app.json"
+      }
+    },
+    "sandbox-bank": {
+      "type": "application",
+      "root": "services/sandbox-bank",
+      "entryFile": "main",
+      "sourceRoot": "services/sandbox-bank/src",
+      "compilerOptions": {
+        "tsConfigPath": "services/sandbox-bank/tsconfig.app.json"
+      }
+    },
+    "telemetry": {
+      "type": "library",
+      "root": "libs/telemetry",
+      "entryFile": "index",
+      "sourceRoot": "libs/telemetry/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/telemetry/tsconfig.lib.json"
+      }
+    }
+  }
+}

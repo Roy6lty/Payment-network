@@ -1,0 +1,55 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 256
+  batch: {}
+  transform/redact:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - delete_key(attributes, "x-signature")
+          - delete_key(attributes, "signature")
+          - delete_key(attributes, "x-nonce")
+          - delete_key(attributes, "nonce")
+          - delete_key(attributes, "authorization")
+          - delete_key(attributes, "cookie")
+          - delete_key(attributes, "body")
+          - delete_key(attributes, "rawBody")
+          - delete_key(attributes, "raw_body")
+          - delete_key(attributes, "otp")
+          - delete_key(attributes, "token")
+          - delete_key(attributes, "secret")
+
+exporters:
+  # Local development: print every record to the collector logs.
+  debug:
+    verbosity: detailed
+
+  # Production: uncomment and set the environment variables.
+  # otlphttp/observe:
+  #   endpoint: ${env:OBSERVE_OTLP_ENDPOINT}
+  #   headers:
+  #     authorization: ${env:OBSERVE_AUTHORIZATION}
+
+service:
+  telemetry:
+    logs:
+      level: info
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/redact, batch]
+      exporters: [debug]
