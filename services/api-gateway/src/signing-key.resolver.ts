@@ -7,7 +7,7 @@ import {
 } from './signing-key.types.js';
 import { TtlCache } from './ttl-cache.js';
 
-const DEFAULT_CACHE_TTL_MS = 60_000;
+const DEFAULT_CACHE_TTL_MS = 30_000;
 const DEFAULT_NEGATIVE_TTL_MS = 2_000;
 const DEFAULT_MAX_ENTRIES = 10_000;
 const DEFAULT_TIMEOUT_MS = 2_000;

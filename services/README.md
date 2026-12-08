@@ -107,24 +107,118 @@ The response is `{ clientId, keyId, algorithm: "Ed25519", publicKey, status,
 validFrom?, validTo? }`, where `publicKey` is base64 SPKI DER and `status` is
 `ACTIVE`, `RETIRING`, or `REVOKED`. A `404` is cached briefly as an unknown key;
 other failures fail closed with `503`. Verified keys are cached for
-`SIGNING_KEY_CACHE_TTL_MS` (default `60000`).
+`SIGNING_KEY_CACHE_TTL_MS` (default `30000`). This TTL is also the revocation
+SLA: after identity marks a key `REVOKED`, the gateway rejects new requests
+signed with it within at most this window.
 
 Gateway environment variables:
 
 - `IDENTITY_SERVICE_URL` — identity service base URL, default `http://localhost:3002`.
 - `IDENTITY_SERVICE_TIMEOUT_MS` — key lookup timeout, default `2000`.
-- `SIGNING_KEY_CACHE_TTL_MS` — positive cache lifetime, default `60000`.
+- `SIGNING_KEY_CACHE_TTL_MS` — positive cache lifetime and revocation SLA, default `30000`.
 - `SIGNING_KEY_NEGATIVE_CACHE_TTL_MS` — unknown-key cache lifetime, default `2000`.
 - `SIGNING_KEY_CACHE_MAX_ENTRIES` — cache size bound, default `10000`.
 - `SIGNATURE_MAX_SKEW_MS` — allowed clock skew, default `300000`.
+- `REQUEST_BODY_LIMIT` — maximum JSON body size, default `16kb`.
+- `MAX_MERCHANT_ORDER_ID_LENGTH` — merchant order ID limit, default `64`.
+- `MAX_IDEMPOTENCY_KEY_LENGTH` — idempotency key limit, default `128`.
+- `MAX_AUTHORIZATION_REFERENCE_LENGTH` — authorization reference limit, default `256`.
+- `MAX_BANK_CATEGORY_LENGTH` — bank category limit, default `64`.
+- `PAYMENT_SERVICE_TIMEOUT_MS` — downstream payment-service timeout, default `2000`.
+- `CIRCUIT_FAILURE_THRESHOLD` — consecutive failures before the circuit opens, default `5`.
+- `CIRCUIT_OPEN_MS` — initial circuit-open cooldown, default `10000`.
+- `CIRCUIT_OPEN_MAX_MS` — maximum cooldown after repeated probe failures, default `60000`.
+- `CIRCUIT_JITTER_RATIO` — jitter fraction on the next probe time, default `0.2`.
+- `RATE_LIMIT_STORE` — `memory` or `redis`; falls back to `NONCE_STORE`.
+- `RATE_LIMIT_WINDOW_MS` — default token-bucket window, default `60000`.
+- `RATE_LIMIT_GLOBAL_LIMIT` — per-client limit across all protected routes, default `600`.
+- `RATE_LIMIT_CREATE_LIMIT` — create-intent limit, default `120`.
+- `RATE_LIMIT_CONFIRM_LIMIT` — confirm limit, default `300`.
+- `RATE_LIMIT_AUTHORIZATION_LIMIT` — authorization-session limit, default `120`.
+- `RATE_LIMIT_FAILED_SIGNATURE_LIMIT` — failed-signature limit per IP, default `20`.
+- `RATE_LIMIT_BURST_RATIO` — token-bucket capacity relative to the window limit, default `1`.
+- Each policy also accepts a window override: `RATE_LIMIT_GLOBAL_WINDOW_MS`,
+  `RATE_LIMIT_CREATE_WINDOW_MS`, `RATE_LIMIT_CONFIRM_WINDOW_MS`,
+  `RATE_LIMIT_AUTHORIZATION_WINDOW_MS`, and
+  `RATE_LIMIT_FAILED_SIGNATURE_WINDOW_MS`.
 
 After a request verifies, the gateway forwards the participant to downstream
 services as `x-participant-id` and `x-participant-key-id`. It builds those
 headers itself, so caller-supplied values are never forwarded. Internal services
 trust these headers, so they must not be publicly reachable.
 
-The nonce store is currently in-memory, which is correct for a single gateway
-instance. Before running multiple gateway replicas, move it to Redis so nonces
-are shared. The identity service does not implement `/signing-keys` yet, so a
-live gateway fails closed until that endpoint exists; the tests inject a stub
-resolver.
+The gateway validates create and confirm payloads before proxying. Unknown
+fields, invalid amounts/currency/expiry, and over-length strings return `400`;
+JSON bodies above `REQUEST_BODY_LIMIT` return `413`.
+
+`NONCE_STORE` is required: use `memory` for a single local gateway or `redis`
+with `REDIS_URL` for shared replay protection. Production refuses to start with
+the in-memory store. Redis entries are created with `SET NX PX` and expire
+automatically, so replay attempts cannot refresh their TTL.
+
+Run Redis with `appendonly yes`, `appendfsync always`, and
+`maxmemory-policy noeviction` (see `docker-compose.yml`). If Redis is full or
+unavailable, the gateway fails closed with `503` rather than evicting nonces or
+accepting a replay.
+
+The identity service serves `GET /signing-keys/{clientId}/{keyId}` from the
+public-key records in `IDENTITY_SIGNING_KEYS`, with `ETag` and `Cache-Control`
+headers. Unknown keys return `404`; the gateway fails closed when the identity
+service is unavailable.
+
+Calls to `payment-service` have a timeout and a per-process circuit breaker. A
+timeout returns `504`; an open circuit returns `503`; both include `Retry-After`.
+Consecutive `5xx`/timeout failures open the circuit, and a single probe after the
+cooldown decides whether to close it. `4xx` responses do not count as failures.
+The gateway never retries `POST` requests automatically; clients retry with the
+same idempotency key and a fresh timestamp, nonce, and signature.
+
+After signature verification, the gateway rate-limits each verified `clientId`
+with a token bucket. Each protected route consumes two buckets atomically: a
+global per-client bucket and a route-specific bucket. If the route bucket is
+empty, only that route returns `429`; if the global bucket is empty, every route
+for that client returns `429`. Failed signature attempts use a separate bucket
+keyed by request IP. Responses include `RateLimit-Limit`, `RateLimit-Remaining`,
+and `RateLimit-Reset`; `429` responses also include `Retry-After`.
+
+The rate-limit store uses the same Redis instance as nonce storage when
+`RATE_LIMIT_STORE` is unset and `NONCE_STORE=redis`. The Lua script reads all
+bucket keys and consumes them only if every bucket has a token, so a rejected
+request cannot spend a global token. In-memory counters are for a single local
+gateway only.
+
+To register a new route-specific policy, add `@RateLimit('policy-name')` to the
+controller method and add `policy-name` to `ROUTE_POLICY_DEFINITIONS` in
+`rate-limit.policy.ts` with its limit and window. Protected routes without a
+route policy still consume the global bucket.
+
+## Telemetry
+
+Every service starts the shared `@app/telemetry` library before Nest loads.
+Logs are OTel log records exported over OTLP to the Collector, with traces from
+HTTP auto-instrumentation. Outside production the same records are also written
+to stdout as one JSON object per line for local inspection. The language-neutral
+contract is in [`contracts/telemetry/v1`](../contracts/telemetry/v1/README.md).
+For day-to-day usage, see
+[`docs/telemetry-cheatsheet.md`](../docs/telemetry-cheatsheet.md).
+
+Run the local Collector with:
+
+```bash
+docker compose up otel-collector
+```
+
+Telemetry environment variables:
+
+- `OTEL_EXPORTER_OTLP_ENDPOINT` — Collector HTTP endpoint, default `http://localhost:4318`.
+- `OTEL_TRACES_SAMPLE_RATE` — root trace sample rate, default `1` locally and `0.1` in production.
+- `OTEL_LOGS_STDOUT` — set `true` to keep JSON stdout logs in production.
+- `LOG_LEVEL` — minimum application log level: `trace`, `debug`, `info`, `warn`, `error`, or `fatal`.
+- `OTEL_SDK_DISABLED` — set `true` to disable telemetry entirely.
+
+Request and correlation IDs come from `x-request-id` and `x-correlation-id`
+(UUID v4), or are generated when absent. Both are returned in the response and
+propagated to downstream services through W3C baggage, alongside the W3C
+`traceparent` header injected by OTel. Never log signatures, nonces,
+authorization headers, cookies, raw bodies, OTPs, or tokens; the SDK redacts
+them before export and the Collector redacts again.

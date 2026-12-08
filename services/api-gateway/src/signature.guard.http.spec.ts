@@ -7,6 +7,7 @@ import {
   signatureHeaders,
 } from '../../../test/signing-helpers.js';
 import { AppModule } from './app.module.js';
+import { NonceStore } from './nonce.store.js';
 import {
   SigningKeyResolver,
   type ResolvedSigningKey,
@@ -171,6 +172,23 @@ describe('API Gateway signature guard', () => {
       .set(signed())
       .send(body)
       .expect(503);
+  });
+
+  it('fails closed when the nonce store is unavailable', async () => {
+    const nonceStore = app.get(NonceStore);
+    const consume = vi
+      .spyOn(nonceStore, 'consume')
+      .mockRejectedValue(new Error('redis unavailable'));
+
+    try {
+      await request(app.getHttpServer())
+        .post(path)
+        .set(signed())
+        .send(body)
+        .expect(503);
+    } finally {
+      consume.mockRestore();
+    }
   });
 
   it('keeps the health endpoint public', async () => {

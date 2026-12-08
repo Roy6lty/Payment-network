@@ -18,6 +18,17 @@
     "skipLibCheck": true,
     "strict": true,
     "strictPropertyInitialization": false,
-    "types": ["vitest/globals", "node"]
+    "types": [
+      "vitest/globals",
+      "node"
+    ],
+    "paths": {
+      "@app/telemetry": [
+        "./libs/telemetry/src/index.ts"
+      ],
+      "@app/telemetry/*": [
+        "./libs/telemetry/src/*"
+      ]
+    }
   }
 }

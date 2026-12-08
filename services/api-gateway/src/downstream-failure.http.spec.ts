@@ -7,6 +7,7 @@ import {
 } from '../../../test/signing-helpers.js';
 import { AppModule } from './app.module.js';
 import { CircuitBreakerRegistry } from './circuit-breaker.js';
+import { configureHttp } from './configure-app.js';
 import { SigningKeyResolver } from './signing-key.types.js';
 
 const ENV_KEYS = [
@@ -73,6 +74,7 @@ describe('API Gateway downstream failures', () => {
       .compile();
 
     app = moduleFixture.createNestApplication({ rawBody: true });
+    configureHttp(app);
     await app.init();
   });
 
