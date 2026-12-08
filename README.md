@@ -223,7 +223,7 @@ exposed publicly.
 | `IDENTITY_SERVICE_URL` | api-gateway | `http://localhost:3002` | Signing-key lookup. |
 | `IDENTITY_SIGNING_KEYS` | identity-service | none | JSON array of public-key records read at startup. |
 | `IDENTITY_SERVICE_TIMEOUT_MS` | api-gateway | `2000` | Key lookup timeout. |
-| `SIGNING_KEY_CACHE_TTL_MS` | api-gateway | `60000` | Positive key cache lifetime. |
+| `SIGNING_KEY_CACHE_TTL_MS` | api-gateway | `30000` | Positive key cache lifetime and revocation SLA. |
 | `SIGNING_KEY_NEGATIVE_CACHE_TTL_MS` | api-gateway | `2000` | Unknown-key cache lifetime. |
 | `SIGNING_KEY_CACHE_MAX_ENTRIES` | api-gateway | `10000` | Key cache size bound. |
 | `SIGNATURE_MAX_SKEW_MS` | api-gateway | `300000` | Allowed clock skew. |

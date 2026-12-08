@@ -107,13 +107,15 @@ The response is `{ clientId, keyId, algorithm: "Ed25519", publicKey, status,
 validFrom?, validTo? }`, where `publicKey` is base64 SPKI DER and `status` is
 `ACTIVE`, `RETIRING`, or `REVOKED`. A `404` is cached briefly as an unknown key;
 other failures fail closed with `503`. Verified keys are cached for
-`SIGNING_KEY_CACHE_TTL_MS` (default `60000`).
+`SIGNING_KEY_CACHE_TTL_MS` (default `30000`). This TTL is also the revocation
+SLA: after identity marks a key `REVOKED`, the gateway rejects new requests
+signed with it within at most this window.
 
 Gateway environment variables:
 
 - `IDENTITY_SERVICE_URL` — identity service base URL, default `http://localhost:3002`.
 - `IDENTITY_SERVICE_TIMEOUT_MS` — key lookup timeout, default `2000`.
-- `SIGNING_KEY_CACHE_TTL_MS` — positive cache lifetime, default `60000`.
+- `SIGNING_KEY_CACHE_TTL_MS` — positive cache lifetime and revocation SLA, default `30000`.
 - `SIGNING_KEY_NEGATIVE_CACHE_TTL_MS` — unknown-key cache lifetime, default `2000`.
 - `SIGNING_KEY_CACHE_MAX_ENTRIES` — cache size bound, default `10000`.
 - `SIGNATURE_MAX_SKEW_MS` — allowed clock skew, default `300000`.
