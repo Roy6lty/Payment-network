@@ -24,6 +24,10 @@ import { RateLimitPolicies } from './rate-limit.policy.js';
 import { RateLimitService } from './rate-limit.service.js';
 import { RateLimitStore } from './rate-limit.store.js';
 import { SignatureGuard } from './signature.guard.js';
+import {
+  SigningKeyInvalidationSubscriber,
+  createSigningKeyInvalidationSubscriber,
+} from './signing-key-invalidation.subscriber.js';
 import { IdentitySigningKeyResolver } from './signing-key.resolver.js';
 import { SigningKeyResolver } from './signing-key.types.js';
 
@@ -36,6 +40,12 @@ import { SigningKeyResolver } from './signing-key.types.js';
     RateLimitService,
     { provide: RateLimitStore, useFactory: () => createRateLimitStore() },
     { provide: SigningKeyResolver, useClass: IdentitySigningKeyResolver },
+    {
+      provide: SigningKeyInvalidationSubscriber,
+      useFactory: (resolver: SigningKeyResolver) =>
+        createSigningKeyInvalidationSubscriber(resolver),
+      inject: [SigningKeyResolver],
+    },
     { provide: NonceStore, useFactory: () => createNonceStore() },
     { provide: APP_GUARD, useClass: SignatureGuard },
     { provide: APP_GUARD, useClass: RateLimitGuard },

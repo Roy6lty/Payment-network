@@ -8,6 +8,9 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.spec.ts'],
-    env: { NONCE_STORE: 'memory' },
+    env: {
+      NONCE_STORE: 'memory',
+      REDIS_URL: '',
+    },
   },
 });

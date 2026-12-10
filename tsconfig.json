@@ -28,6 +28,12 @@
       ],
       "@app/telemetry/*": [
         "./libs/telemetry/src/*"
+      ],
+      "@app/signing-key-events": [
+        "./libs/signing-key-events/src/index.ts"
+      ],
+      "@app/signing-key-events/*": [
+        "./libs/signing-key-events/src/*"
       ]
     }
   }

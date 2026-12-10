@@ -11,6 +11,11 @@ When a task depends on how the app behaves in production - an error users hit, a
 
 ## Agent skills
 
+### Feature development flow
+
+Pre-phase, build-phase, and post-phase skill gates live in
+`docs/agents/feature-workflow.md`.
+
 ### Issue tracker
 
 Issues live as local markdown under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.

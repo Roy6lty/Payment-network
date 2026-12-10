@@ -87,6 +87,15 @@
       "compilerOptions": {
         "tsConfigPath": "libs/telemetry/tsconfig.lib.json"
       }
+    },
+    "signing-key-events": {
+      "type": "library",
+      "root": "libs/signing-key-events",
+      "entryFile": "index",
+      "sourceRoot": "libs/signing-key-events/src",
+      "compilerOptions": {
+        "tsConfigPath": "libs/signing-key-events/tsconfig.lib.json"
+      }
     }
   }
 }

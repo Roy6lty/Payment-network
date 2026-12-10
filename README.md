@@ -222,13 +222,14 @@ exposed publicly.
 | `CIRCUIT_JITTER_RATIO` | api-gateway | `0.2` | Jitter fraction added to the next probe time. |
 | `IDENTITY_SERVICE_URL` | api-gateway | `http://localhost:3002` | Signing-key lookup. |
 | `IDENTITY_SIGNING_KEYS` | identity-service | none | JSON array of public-key records read at startup. |
+| `IDENTITY_ADMIN_TOKEN` | identity-service | none | Enables the internal signing-key revoke endpoint. |
 | `IDENTITY_SERVICE_TIMEOUT_MS` | api-gateway | `2000` | Key lookup timeout. |
 | `SIGNING_KEY_CACHE_TTL_MS` | api-gateway | `30000` | Positive key cache lifetime and revocation SLA. |
 | `SIGNING_KEY_NEGATIVE_CACHE_TTL_MS` | api-gateway | `2000` | Unknown-key cache lifetime. |
 | `SIGNING_KEY_CACHE_MAX_ENTRIES` | api-gateway | `10000` | Key cache size bound. |
 | `SIGNATURE_MAX_SKEW_MS` | api-gateway | `300000` | Allowed clock skew. |
 | `NONCE_STORE` | api-gateway | none (required) | `memory` for local single-instance, `redis` for shared. |
-| `REDIS_URL` | api-gateway | none | Required when `NONCE_STORE=redis` or `RATE_LIMIT_STORE=redis`. |
+| `REDIS_URL` | api-gateway, identity-service | none | Required when `NONCE_STORE=redis` or `RATE_LIMIT_STORE=redis`; also used for revocation pub/sub. |
 | `RATE_LIMIT_STORE` | api-gateway | falls back to `NONCE_STORE` | `memory` for local single-instance, `redis` for shared counters. |
 | `RATE_LIMIT_WINDOW_MS` | api-gateway | `60000` | Default token-bucket refill window. |
 | `RATE_LIMIT_GLOBAL_LIMIT` | api-gateway | `600` | Per-client limit across all protected routes. |
@@ -255,7 +256,10 @@ exposed publicly.
 
 ## Documentation
 
+- [CONTRIBUTING.md](CONTRIBUTING.md) - Gitflow workflow, commit style, pull requests, releases, and issue tracking.
+- [CODING_STANDARDS.md](CODING_STANDARDS.md) - language, naming, module, security, testing, and documentation rules.
 - [services/README.md](services/README.md) - service contracts, signing details, sandbox flow.
+- [contracts/identity/v1/signing-key-events.md](contracts/identity/v1/signing-key-events.md) - signing-key revocation event contract.
 - [docs/telemetry-cheatsheet.md](docs/telemetry-cheatsheet.md) - practical telemetry usage and troubleshooting.
 - [docs/completion-roadmap.md](docs/completion-roadmap.md) - gap analysis and build order.
 - [docs/microservices-architecture-plan.md](docs/microservices-architecture-plan.md) - target architecture.
@@ -265,8 +269,9 @@ exposed publicly.
 ## Known limitations
 
 - State is in memory; restarting a service loses its data.
-- Identity keys are seeded from `IDENTITY_SIGNING_KEYS`; there is no admin API,
-  rotation workflow, or database-backed registry yet.
+- Identity keys are seeded from `IDENTITY_SIGNING_KEYS`; the only admin
+  operation is an internal revoke endpoint, and there is no rotation workflow or
+  database-backed registry yet.
 - The in-memory nonce store is dev-only; set `NONCE_STORE=redis` for
   multiple gateway replicas.
 - Circuit-breaker state is per gateway process, not shared across replicas.

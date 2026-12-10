@@ -96,4 +96,27 @@ describe('SigningKeyStore', () => {
       );
     });
   });
+
+  it('revokes an existing key', () => {
+    const record = makeRecord();
+
+    withSigningKeys(JSON.stringify([record]), () => {
+      const store = new SigningKeyStore();
+      const revoked = store.revoke(record.clientId, record.keyId);
+
+      expect(revoked).toEqual({ ...record, status: 'REVOKED' });
+      expect(store.get(record.clientId, record.keyId)).toEqual({
+        ...record,
+        status: 'REVOKED',
+      });
+    });
+  });
+
+  it('returns undefined when revoking an unknown key', () => {
+    withSigningKeys(undefined, () => {
+      const store = new SigningKeyStore();
+
+      expect(store.revoke('biz_missing', 'key_missing')).toBeUndefined();
+    });
+  });
 });

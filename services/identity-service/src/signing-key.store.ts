@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { signingKeyCacheKey } from '@app/signing-key-events';
 import { createPublicKey, type KeyObject } from 'node:crypto';
 import {
   type SigningKeyRecord,
@@ -26,6 +27,23 @@ export class SigningKeyStore {
 
   put(record: SigningKeyRecord): void {
     this.keys.set(this.keyFor(record.clientId, record.keyId), record);
+  }
+
+  revoke(clientId: string, keyId: string): SigningKeyRecord | undefined {
+    const key = this.keyFor(clientId, keyId);
+    const record = this.keys.get(key);
+
+    if (!record) {
+      return undefined;
+    }
+
+    const revoked: SigningKeyRecord = {
+      ...record,
+      status: 'REVOKED',
+    };
+
+    this.keys.set(key, revoked);
+    return revoked;
   }
 
   private loadFromEnv(raw: string | undefined): void {
@@ -137,7 +155,7 @@ export class SigningKeyStore {
   }
 
   private keyFor(clientId: string, keyId: string): string {
-    return JSON.stringify([clientId, keyId]);
+    return signingKeyCacheKey(clientId, keyId);
   }
 }
 

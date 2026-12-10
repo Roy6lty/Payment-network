@@ -111,6 +111,13 @@ other failures fail closed with `503`. Verified keys are cached for
 SLA: after identity marks a key `REVOKED`, the gateway rejects new requests
 signed with it within at most this window.
 
+When `REDIS_URL` is configured, identity-service publishes a revocation event
+and the gateway subscribes and deletes the matching cache entry immediately.
+Redis pub/sub is best effort, so the TTL remains the correctness guarantee. The
+gateway clears its entire signing-key cache whenever its Redis subscription
+connects or reconnects, and ignores malformed or unknown-version events. See
+[`contracts/identity/v1/signing-key-events.md`](../contracts/identity/v1/signing-key-events.md).
+
 Gateway environment variables:
 
 - `IDENTITY_SERVICE_URL` — identity service base URL, default `http://localhost:3002`.
@@ -165,6 +172,13 @@ The identity service serves `GET /signing-keys/{clientId}/{keyId}` from the
 public-key records in `IDENTITY_SIGNING_KEYS`, with `ETag` and `Cache-Control`
 headers. Unknown keys return `404`; the gateway fails closed when the identity
 service is unavailable.
+
+It also exposes `POST /signing-keys/{clientId}/{keyId}/revoke` only when
+`IDENTITY_ADMIN_TOKEN` is set. The request must send
+`Authorization: Bearer <token>`. The endpoint marks the key `REVOKED` and
+publishes the invalidation event. This is an internal operator endpoint, not a
+business-facing key API; the key registry is still in memory and resets on
+restart.
 
 Calls to `payment-service` have a timeout and a per-process circuit breaker. A
 timeout returns `504`; an open circuit returns `503`; both include `Retry-After`.

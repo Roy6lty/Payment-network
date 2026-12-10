@@ -27,3 +27,15 @@ fire-and-forget, so it would still need the TTL as a safety net, and
 identity-service currently has no revocation API or event source. A
 participant-facing key lifecycle API (create/list/rotate/revoke) and an
 invalidation path should be separate tickets.
+
+## Comments
+
+- Follow-up on `feature/signing-key-invalidation`: implemented best-effort Redis
+  pub/sub invalidation. Identity-service publishes a versioned
+  `signing-key.revoked` event on the fixed `identity.signing-key.revoked`
+  channel through `REDIS_URL`; api-gateway subscribes, deletes the matching
+  cache entry, and clears the whole key cache on every subscription connect or
+  reconnect. The internal `POST /signing-keys/{clientId}/{keyId}/revoke`
+  endpoint is guarded by `IDENTITY_ADMIN_TOKEN` and remains in-memory. The 30s
+  TTL is still the correctness fallback when an event is missed. The event
+  contract lives at `contracts/identity/v1/signing-key-events.md`.
