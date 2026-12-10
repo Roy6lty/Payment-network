@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://payment-network.local/contracts/telemetry/v1/log-record.schema.json",
+  "title": "ApplicationLogRecord",
+  "description": "Logical application log record. Language SDKs map their OTel LogRecord to this shape for conformance testing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "timestamp",
+    "severity_text",
+    "severity_number",
+    "body",
+    "event_name",
+    "schema_version",
+    "service_name"
+  ],
+  "properties": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 UTC timestamp ending in Z"
+    },
+    "severity_text": {
+      "type": "string",
+      "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
+    },
+    "severity_number": {
+      "type": "integer",
+      "enum": [1, 5, 9, 13, 17, 21]
+    },
+    "body": {
+      "type": "string",
+      "maxLength": 4096
+    },
+    "event_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
+    },
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "service_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "service_version": {
+      "type": "string"
+    },
+    "deployment_environment": {
+      "type": "string"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "span_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": ["string", "number", "boolean", "null"]
+      }
+    }
+  }
+}

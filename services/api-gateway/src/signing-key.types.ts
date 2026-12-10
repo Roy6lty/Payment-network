@@ -26,4 +26,8 @@ export abstract class SigningKeyResolver {
     clientId: string,
     keyId: string,
   ): Promise<ResolvedSigningKey | null>;
+
+  abstract invalidate(clientId: string, keyId: string): void;
+
+  abstract clear(): void;
 }

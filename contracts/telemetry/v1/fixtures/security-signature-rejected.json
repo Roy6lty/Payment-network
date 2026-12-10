@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-12-05T20:12:01.004Z",
+  "severity_text": "WARN",
+  "severity_number": 13,
+  "body": "Invalid request signature",
+  "event_name": "security.signature.rejected",
+  "schema_version": "1.0.0",
+  "service_name": "api-gateway",
+  "deployment_environment": "production",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "b7ad6b7169203331",
+  "request_id": "33333333-3333-4333-8333-333333333333",
+  "correlation_id": "44444444-4444-4444-8444-444444444444",
+  "attributes": {
+    "error.kind": "signature_invalid",
+    "reason": "invalid_signature",
+    "participant_id": "biz_123",
+    "x-signature": "[REDACTED]"
+  }
+}

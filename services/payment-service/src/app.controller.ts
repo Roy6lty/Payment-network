@@ -9,6 +9,7 @@ import {
   Post,
 } from '@nestjs/common';
 import type { RequestContextHeaders } from './bank-adapter.client.js';
+import { setPaymentId } from '@app/telemetry';
 import type { AuthorizationSession } from './authorization-session.types.js';
 import { PaymentIntentService } from './payment-intent.service.js';
 import type {
@@ -32,7 +33,9 @@ export class AppController {
   createPaymentIntent(
     @Body() body: CreatePaymentIntentRequest,
   ): PaymentIntent {
-    return this.paymentIntentService.create(body);
+    const intent = this.paymentIntentService.create(body);
+    setPaymentId(intent.paymentId);
+    return intent;
   }
 
   @Post('payment-intents/:paymentId/confirm')
@@ -43,6 +46,7 @@ export class AppController {
     @Headers('x-request-id') requestId?: string,
     @Headers('x-correlation-id') correlationId?: string,
   ): Promise<PaymentIntent> {
+    setPaymentId(paymentId);
     const context: RequestContextHeaders = { requestId, correlationId };
     return this.paymentIntentService.confirm(paymentId, body, context);
   }
@@ -54,6 +58,7 @@ export class AppController {
     @Headers('x-request-id') requestId?: string,
     @Headers('x-correlation-id') correlationId?: string,
   ): Promise<AuthorizationSession> {
+    setPaymentId(paymentId);
     const context: RequestContextHeaders = { requestId, correlationId };
     return this.paymentIntentService.createAuthorizationSession(
       paymentId,

@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { signingKeyCacheKey } from '@app/signing-key-events';
 import { createPublicKey, type KeyObject } from 'node:crypto';
 import {
   SigningKeyResolver,
@@ -7,7 +8,7 @@ import {
 } from './signing-key.types.js';
 import { TtlCache } from './ttl-cache.js';
 
-const DEFAULT_CACHE_TTL_MS = 60_000;
+const DEFAULT_CACHE_TTL_MS = 30_000;
 const DEFAULT_NEGATIVE_TTL_MS = 2_000;
 const DEFAULT_MAX_ENTRIES = 10_000;
 const DEFAULT_TIMEOUT_MS = 2_000;
@@ -21,7 +22,7 @@ export class IdentitySigningKeyResolver extends SigningKeyResolver {
   );
   private readonly negativeTtlMs = this.numberFromEnv(
     'SIGNING_KEY_NEGATIVE_CACHE_TTL_MS',
-    DEFAULT_NEGATIVE_TTL_MS,
+    DEFAULT_NEGATIVE_TTL_MS, //negative cahce ttl
   );
   private readonly timeoutMs = this.numberFromEnv(
     'IDENTITY_SERVICE_TIMEOUT_MS',
@@ -35,45 +36,85 @@ export class IdentitySigningKeyResolver extends SigningKeyResolver {
     string,
     Promise<ResolvedSigningKey | null>
   >();
+  private readonly cacheVersions = new Map<string, number>();
+  private cacheGeneration = 0;
 
   async resolve(
     clientId: string,
     keyId: string,
   ): Promise<ResolvedSigningKey | null> {
-    const cacheKey = `${clientId}:${keyId}`;
+    const cacheKey = signingKeyCacheKey(clientId, keyId);
     const cached = this.cache.get(cacheKey);
 
     if (cached !== undefined) {
       return cached;
     }
 
+    //check if its in flight
     const pending = this.inFlight.get(cacheKey);
 
     if (pending) {
       return pending;
     }
 
-    const load = this.load(clientId, keyId)
+    //load cache version
+    const loadVersion = this.cacheVersions.get(cacheKey) ?? 0;
+    const loadGeneration = this.cacheGeneration;
+    let load: Promise<ResolvedSigningKey | null>;
+
+    load = this.load(clientId, keyId)
       .then((key) => {
-        this.cache.set(
-          cacheKey,
-          key,
-          key ? this.cacheTtlMs : this.negativeTtlMs,
-        );
+        if (
+          this.cacheGeneration === loadGeneration &&
+          (this.cacheVersions.get(cacheKey) ?? 0) === loadVersion
+        ) {
+          this.cache.set(
+            cacheKey,
+            key,
+            key ? this.cacheTtlMs : this.negativeTtlMs,
+          );
+        }
+
         return key;
       })
       .finally(() => {
-        this.inFlight.delete(cacheKey);
+        if (this.inFlight.get(cacheKey) === load) {
+          this.inFlight.delete(cacheKey);
+          this.cacheVersions.delete(cacheKey);
+        }
       });
 
     this.inFlight.set(cacheKey, load);
     return load;
   }
 
+  invalidate(clientId: string, keyId: string): void {
+    const cacheKey = signingKeyCacheKey(clientId, keyId);
+
+    if (this.inFlight.has(cacheKey)) {
+      this.cacheVersions.set(
+        cacheKey,
+        (this.cacheVersions.get(cacheKey) ?? 0) + 1,
+      );
+    }
+
+    this.cache.delete(cacheKey);
+    this.inFlight.delete(cacheKey);
+  }
+
+  clear(): void {
+    this.cacheGeneration += 1;
+    this.cacheVersions.clear();
+    this.cache.clear();
+    this.inFlight.clear();
+  }
+
   private async load(
     clientId: string,
     keyId: string,
   ): Promise<ResolvedSigningKey | null> {
+    // makes request to identity service
+    // vlaidtaes the response to return the signgin key signatures
     const baseUrl = process.env.IDENTITY_SERVICE_URL ?? 'http://localhost:3002';
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
